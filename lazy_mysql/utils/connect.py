@@ -42,6 +42,26 @@ def connection(sql_config=None, database=None,dict_cursor=False, max_retries=5,
     '''
     _check_connector_version()
 
+    # 超时参数：connect_timeout 只约束建连/握手（驱动握手成功后会把 socket 超时复位，
+    # 见 mysql/connector/connection.py:_open_connection），read/write_timeout 约束每次收发。
+    # 包内默认 None（不限），由使用方通过参数或 LAZY_MYSQL_*_TIMEOUT 环境变量开启。
+    connect_kwargs = dict(
+        host=sql_config.host,
+        port=sql_config.port,
+        user=sql_config.user,
+        password=sql_config.passwd,
+        database=database,
+        buffered=True,
+        use_pure=True,
+        allow_local_infile=True,
+    )
+    if sql_config.connect_timeout:
+        connect_kwargs["connection_timeout"] = sql_config.connect_timeout   # 与 connect_timeout 等价
+    if sql_config.read_timeout:
+        connect_kwargs["read_timeout"] = sql_config.read_timeout
+    if sql_config.write_timeout:
+        connect_kwargs["write_timeout"] = sql_config.write_timeout
+
     while retry_count <= max_retries:
         try:
             # 新版本使用password参数和推荐参数
@@ -53,16 +73,7 @@ def connection(sql_config=None, database=None,dict_cursor=False, max_retries=5,
             # Pool name 'rm-wz93y5afvf5uto.mysql.rds.aliyuncs.com_3306_root_yqq_new_schema' is too long
             # use_pure=True - 使用纯Python实现而非C扩展，提高兼容性，减少外部依赖（实测，设置在为False会导致连接失败！）
             # allow_local_infile=True - 启用LOAD DATA LOCAL INFILE功能，允许从本地文件加载数据
-            mydb = mysql.connector.connect(
-                host=sql_config.host,
-                port=sql_config.port,
-                user=sql_config.user,
-                password=sql_config.passwd,
-                database=database,
-                buffered=True,
-                use_pure=True,
-                allow_local_infile=True  
-            )
+            mydb = mysql.connector.connect(**connect_kwargs)
             mycursor = mydb.cursor(buffered=True,dictionary=dict_cursor)    
             # dictionary = True 查询返回字典列表[{'id': 1, 'name': 'a'}, {'id': 2, 'name': 'b'}]  
             # dictionary = False 查询返回元组列表[(1, 'a'), (2, 'b')]  

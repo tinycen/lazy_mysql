@@ -1,3 +1,6 @@
+from pydantic import ValidationError
+import pytest
+
 from lazy_mysql import MySQLConfig, SQLExecutor
 from lazy_mysql.utils.connect import connection
 
@@ -162,3 +165,96 @@ def test_connection_database_argument_overrides_config(monkeypatch):
     connection({"database": "config-db"}, database="argument-db", max_retries=0)
 
     assert captured["database"] == "argument-db"
+
+
+def test_mysql_config_timeouts_from_env(monkeypatch):
+    monkeypatch.setenv("LAZY_MYSQL_CONNECT_TIMEOUT", "10")
+    monkeypatch.setenv("LAZY_MYSQL_READ_TIMEOUT", "300")
+    monkeypatch.setenv("LAZY_MYSQL_WRITE_TIMEOUT", "")
+
+    config = MySQLConfig.resolve(None)
+
+    assert config.connect_timeout == 10
+    assert config.read_timeout == 300
+    assert config.write_timeout is None
+
+
+def test_mysql_config_timeouts_explicit_overrides_dict_and_env(monkeypatch):
+    monkeypatch.setenv("LAZY_MYSQL_READ_TIMEOUT", "300")
+
+    config = MySQLConfig.resolve({"read_timeout": 120}, read_timeout=60)
+
+    assert config.read_timeout == 60
+
+
+def test_mysql_config_empty_timeout_does_not_override(monkeypatch):
+    monkeypatch.setenv("LAZY_MYSQL_CONNECT_TIMEOUT", "10")
+
+    config = MySQLConfig.resolve({"connect_timeout": 20}, connect_timeout="")
+
+    assert config.connect_timeout == 20
+
+
+def test_mysql_config_rejects_non_positive_timeout():
+    with pytest.raises(ValidationError):
+        MySQLConfig(read_timeout=0)
+
+    with pytest.raises(ValidationError):
+        MySQLConfig(connect_timeout=-1)
+
+
+def test_mysql_config_rejects_float_and_bool_timeout():
+    # 浮点不静默取整、bool 不当作 1，与「必须是正整数」文案一致
+    with pytest.raises(ValidationError):
+        MySQLConfig(read_timeout=1.5)
+
+    with pytest.raises(ValidationError):
+        MySQLConfig(write_timeout=True)
+
+    # 数字字符串仍支持（环境变量取值场景）
+    assert MySQLConfig(read_timeout="300").read_timeout == 300
+
+
+def test_connection_passes_timeouts(monkeypatch):
+    captured = {}
+
+    class DummyConnection:
+        def cursor(self, buffered=True, dictionary=False):
+            return object()
+
+    def fake_connect(**kwargs):
+        captured.update(kwargs)
+        return DummyConnection()
+
+    monkeypatch.setattr("lazy_mysql.utils.connect.mysql.connector.connect", fake_connect)
+    monkeypatch.delenv("LAZY_MYSQL_WRITE_TIMEOUT", raising=False)
+
+    connection({"host": "h", "passwd": "p", "connect_timeout": 10, "read_timeout": 300},
+               max_retries=0)
+
+    assert captured["connection_timeout"] == 10
+    assert captured["read_timeout"] == 300
+    assert "write_timeout" not in captured
+
+
+def test_connection_omits_unset_timeouts(monkeypatch):
+    captured = {}
+
+    class DummyConnection:
+        def cursor(self, buffered=True, dictionary=False):
+            return object()
+
+    def fake_connect(**kwargs):
+        captured.update(kwargs)
+        return DummyConnection()
+
+    monkeypatch.delenv("LAZY_MYSQL_CONNECT_TIMEOUT", raising=False)
+    monkeypatch.delenv("LAZY_MYSQL_READ_TIMEOUT", raising=False)
+    monkeypatch.delenv("LAZY_MYSQL_WRITE_TIMEOUT", raising=False)
+    monkeypatch.setattr("lazy_mysql.utils.connect.mysql.connector.connect", fake_connect)
+
+    connection(max_retries=0)
+
+    assert "connection_timeout" not in captured
+    assert "read_timeout" not in captured
+    assert "write_timeout" not in captured

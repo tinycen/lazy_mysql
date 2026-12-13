@@ -9,7 +9,7 @@ from .models import (FetchConfig, FetchConfigLike, MySQLConfig, OutputFormat, Qu
 
 if TYPE_CHECKING:
     import pandas as pd
-from .utils import connection, should_retry_connection_error
+from .utils import connection, is_socket_timeout_error, should_retry_connection_error
 from .tools.log_utils import format_sql_for_log, truncate_long_in_lists, truncate_params_for_log
 from .tools.sql_utils import resolve_sql, validate_placeholders, SQLPlaceholderError
 from .crud import (insert as insert_func, upsert as upsert_func, 
@@ -91,6 +91,13 @@ class SQLExecutor :
         self._log_failed_statement(sql, params)
         self._rollback_if_needed(needs_rollback)
         self.close()
+        if is_socket_timeout_error(error):
+            # 读/写超时不重试：SQL 可能已在服务端执行，重放会重复写 DML。
+            # 本方法同时覆盖 execute 与 commit 路径，提示里给出两个阈值环境变量。
+            raise Exception(
+                f"SQL {operation_name} 超时（连接已关闭，未重试）：{error}"
+                f"（读/写超时阈值见 LAZY_MYSQL_READ_TIMEOUT / LAZY_MYSQL_WRITE_TIMEOUT）"
+            ) from error
         raise Exception(f"SQL {operation_name} failed: {str(error)}")
 
     def _try_reconnect(self, operation_name):

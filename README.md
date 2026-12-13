@@ -43,10 +43,16 @@ executor = SQLExecutor(config, database='database')
 
 # 不传入配置时自动从环境变量读取：
 # LAZY_MYSQL_HOST / LAZY_MYSQL_PORT / LAZY_MYSQL_USER / LAZY_MYSQL_PASSWD / LAZY_MYSQL_DATABASE
+# 可选超时（默认不限，留空即不限）：
+# LAZY_MYSQL_CONNECT_TIMEOUT / LAZY_MYSQL_READ_TIMEOUT / LAZY_MYSQL_WRITE_TIMEOUT
 
 # 支持混合配置：host/user/passwd 从环境变量读取，database 由参数指定
 executor = SQLExecutor(database='another_db')
 ```
+
+> 读/写超时（`ReadTimeoutError` / `WriteTimeoutError`）**不会**触发自动重连重跑：
+> 超时说明 SQL 可能已在服务端执行、只是响应没回来，重放会让 DML 重复写入，
+> 因此直接抛错收口；只有「Lost connection」这类断连错误才重连并重跑一次。
 ### 2. 智能查询操作
 
 ```python
