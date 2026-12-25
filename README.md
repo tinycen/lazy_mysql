@@ -43,8 +43,9 @@ executor = SQLExecutor(config, database='database')
 
 # 不传入配置时自动从环境变量读取：
 # LAZY_MYSQL_HOST / LAZY_MYSQL_PORT / LAZY_MYSQL_USER / LAZY_MYSQL_PASSWD / LAZY_MYSQL_DATABASE
-# 可选超时（默认不限，留空即不限）：
-# LAZY_MYSQL_CONNECT_TIMEOUT / LAZY_MYSQL_READ_TIMEOUT / LAZY_MYSQL_WRITE_TIMEOUT
+# 可选超时：
+# LAZY_MYSQL_CONNECT_TIMEOUT（建连/握手超时，默认 10 秒，不支持关闭）
+# LAZY_MYSQL_READ_TIMEOUT / LAZY_MYSQL_WRITE_TIMEOUT（单次收发超时，默认不限，留空即不限）
 
 # 支持混合配置：host/user/passwd 从环境变量读取，database 由参数指定
 executor = SQLExecutor(database='another_db')

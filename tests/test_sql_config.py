@@ -237,7 +237,62 @@ def test_connection_passes_timeouts(monkeypatch):
     assert "write_timeout" not in captured
 
 
-def test_connection_omits_unset_timeouts(monkeypatch):
+def test_connect_timeout_defaults_to_10_and_cannot_be_disabled(monkeypatch):
+    monkeypatch.delenv("LAZY_MYSQL_CONNECT_TIMEOUT", raising=False)
+
+    assert MySQLConfig().connect_timeout == 10
+    assert MySQLConfig(connect_timeout=None).connect_timeout == 10
+    assert MySQLConfig(connect_timeout="").connect_timeout == 10
+    assert MySQLConfig.resolve({}).connect_timeout == 10
+    assert MySQLConfig.resolve({"connect_timeout": None}).connect_timeout == 10
+
+
+def test_connect_timeout_can_still_be_raised(monkeypatch):
+    monkeypatch.setenv("LAZY_MYSQL_CONNECT_TIMEOUT", "30")
+
+    assert MySQLConfig.resolve().connect_timeout == 30
+    assert MySQLConfig(connect_timeout=25).connect_timeout == 25
+
+
+def test_resolve_instance_unset_connect_timeout_falls_back_to_env(monkeypatch):
+    # 未显式赋值的实例携带字段默认值 10，不应屏蔽环境变量补齐
+    monkeypatch.setenv("LAZY_MYSQL_CONNECT_TIMEOUT", "30")
+
+    assert MySQLConfig.resolve(MySQLConfig()).connect_timeout == 30
+
+
+def test_resolve_instance_explicit_connect_timeout_still_wins(monkeypatch):
+    monkeypatch.setenv("LAZY_MYSQL_CONNECT_TIMEOUT", "30")
+
+    assert MySQLConfig.resolve(MySQLConfig(connect_timeout=10)).connect_timeout == 10
+
+
+def test_resolve_instance_unset_connect_timeout_defaults_to_10(monkeypatch):
+    monkeypatch.delenv("LAZY_MYSQL_CONNECT_TIMEOUT", raising=False)
+
+    assert MySQLConfig.resolve(MySQLConfig()).connect_timeout == 10
+
+
+def test_connection_instance_env_connect_timeout(monkeypatch):
+    captured = {}
+
+    class DummyConnection:
+        def cursor(self, buffered=True, dictionary=False):
+            return object()
+
+    def fake_connect(**kwargs):
+        captured.update(kwargs)
+        return DummyConnection()
+
+    monkeypatch.setenv("LAZY_MYSQL_CONNECT_TIMEOUT", "30")
+    monkeypatch.setattr("lazy_mysql.utils.connect.mysql.connector.connect", fake_connect)
+
+    connection(MySQLConfig(), max_retries=0)
+
+    assert captured["connection_timeout"] == 30
+
+
+def test_connection_passes_default_connect_timeout_and_omits_other_timeouts(monkeypatch):
     captured = {}
 
     class DummyConnection:
@@ -255,6 +310,6 @@ def test_connection_omits_unset_timeouts(monkeypatch):
 
     connection(max_retries=0)
 
-    assert "connection_timeout" not in captured
+    assert captured["connection_timeout"] == 10
     assert "read_timeout" not in captured
     assert "write_timeout" not in captured

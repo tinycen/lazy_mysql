@@ -1,9 +1,12 @@
+import logging
 import time
 import mysql.connector
 from mysql.connector.abstracts import MySQLConnectionAbstract, MySQLCursorAbstract
 from mysql.connector.errors import ConnectionTimeoutError, InterfaceError
 from mysql.connector.pooling import PooledMySQLConnection
 from ..models.mysql_config import MySQLConfig
+
+logger = logging.getLogger(__name__)
 
 def _check_connector_version():
     try:
@@ -44,7 +47,8 @@ def connection(sql_config=None, database=None,dict_cursor=False, max_retries=5,
 
     # 超时参数：connect_timeout 只约束建连/握手（驱动握手成功后会把 socket 超时复位，
     # 见 mysql/connector/connection.py:_open_connection），read/write_timeout 约束每次收发。
-    # 包内默认 None（不限），由使用方通过参数或 LAZY_MYSQL_*_TIMEOUT 环境变量开启。
+    # connect_timeout 默认 10 秒且不可关闭（MySQLConfig 保证始终为正整数），避免对端
+    # 「TCP 通但不回握手」时 socket 永久阻塞；read/write_timeout 默认 None（不限）。
     connect_kwargs = dict(
         host=sql_config.host,
         port=sql_config.port,
@@ -55,7 +59,7 @@ def connection(sql_config=None, database=None,dict_cursor=False, max_retries=5,
         use_pure=True,
         allow_local_infile=True,
     )
-    if sql_config.connect_timeout:
+    if sql_config.connect_timeout is not None:
         connect_kwargs["connection_timeout"] = sql_config.connect_timeout   # 与 connect_timeout 等价
     if sql_config.read_timeout:
         connect_kwargs["read_timeout"] = sql_config.read_timeout
@@ -63,6 +67,11 @@ def connection(sql_config=None, database=None,dict_cursor=False, max_retries=5,
         connect_kwargs["write_timeout"] = sql_config.write_timeout
 
     while retry_count <= max_retries:
+        logger.info(
+            "Connecting to MySQL %s:%s (connect_timeout=%ss, attempt %d/%d)",
+            sql_config.host, sql_config.port, sql_config.connect_timeout,
+            retry_count + 1, max_retries + 1,
+        )
         try:
             # 新版本使用password参数和推荐参数
             # buffered=True - 缓冲查询结果，避免多次查询时出现'Unread result found'错误
@@ -89,7 +98,10 @@ def connection(sql_config=None, database=None,dict_cursor=False, max_retries=5,
             if retry_count < max_retries:
                 retry_count += 1
                 delay = retry_delay_base * retry_count
-                print(f"MySQL 连接失败，正在进行第 {retry_count}/{max_retries} 次重试，等待 {delay} 秒...")
+                logger.warning(
+                    "MySQL 连接失败（%s），正在进行第 %d/%d 次重试，等待 %d 秒...",
+                    e, retry_count, max_retries, delay,
+                )
                 time.sleep(delay)
             else:
                 break

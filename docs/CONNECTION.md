@@ -66,6 +66,9 @@ executor = SQLExecutor(config, database='another_db', dict_cursor=True)
 | `LAZY_MYSQL_USER` | 用户名 | `root` |
 | `LAZY_MYSQL_PASSWD` | 密码 | 空字符串 |
 | `LAZY_MYSQL_DATABASE` | 默认数据库 | `None` |
+| `LAZY_MYSQL_CONNECT_TIMEOUT` | 建连/握手超时（秒），**不支持关闭** | `10` |
+| `LAZY_MYSQL_READ_TIMEOUT` | 单次 socket recv 超时（秒） | `None`（不限） |
+| `LAZY_MYSQL_WRITE_TIMEOUT` | 单次 socket send 超时（秒） | `None`（不限） |
 
 也支持混合配置：未传入的字段从环境变量读取，显式传入的参数优先级更高。详见下方[配置参数优先级](#配置参数优先级)章节。
 
@@ -80,7 +83,21 @@ executor = SQLExecutor({'database': 'another_db'})
 ```
 
 
-**注意**：目前 `MySQLConfig` 仅支持 `host`、`user`、`passwd`、`port` 和 `database` 参数。其他高级连接参数（如 `charset`、`collation`、`autocommit`、`time_zone` 等）需要通过底层连接对象进行配置。
+**注意**：目前 `MySQLConfig` 支持 `host`、`user`、`passwd`、`port`、`database` 以及 `connect_timeout`、`read_timeout`、`write_timeout` 参数。其他高级连接参数（如 `charset`、`collation`、`autocommit`、`time_zone` 等）需要通过底层连接对象进行配置。
+
+## 超时配置
+
+| 参数 | 默认值 | 覆盖范围 | 说明 |
+|------|--------|----------|------|
+| `connect_timeout` | `10` 秒 | TCP 建连 + MySQL 握手（含 TLS 协商、认证、`USE db`） | 不可关闭；传 `None` 或 `""` 会回落到默认 10 秒，只能通过显式传值或环境变量调大/调小 |
+| `read_timeout` | `None`（不限） | 单次 socket recv | 是「单次接收」超时，不是整条 SQL 的总执行时长；持续返回数据的慢查询不会触发 |
+| `write_timeout` | `None`（不限） | 单次 socket send | 同上，按单次发送计 |
+
+**为什么 `connect_timeout` 默认 10 秒且不能关闭**：驱动在 `connect_timeout=None` 时会让 socket 完全阻塞。若对端「TCP 可连通但不回握手包」（连错端口、中间代理/安全组半开、服务端卡在认证等），`recv` 会永久阻塞——不抛异常，重试机制与日志都无从介入，表现为进程无限挂住、日志全空。因此默认必须设置上限。
+
+**`connect_timeout` 不影响 SQL 执行**：驱动在握手成功后立即把 socket 超时复位为 `None`（见 `mysql/connector/connection.py:_open_connection`），之后 SQL 的收发只受 `read_timeout` / `write_timeout` 控制。长查询、大结果集导出、慢 DDL 不会被建连超时误杀；要限制 SQL 执行时长请使用服务端的 `max_execution_time`（MySQL）或 `max_statement_time`（MariaDB）。
+
+注意：建连超时会触发下方的自动重试，最坏总等待时间约为 `(max_retries + 1) × connect_timeout + 5+10+15+20+25` 秒；默认配置下约 135 秒。
 
 ## 配置参数优先级
 
@@ -302,9 +319,7 @@ executor = SQLExecutor(config)
 ## 版本兼容性
 
 ### MySQL 版本支持
-- 支持 MySQL 5.7+
 - 推荐 MySQL 8.0+
-- 完全支持 MySQL 8.0.36
 
 ### Python 连接器版本
 ```python

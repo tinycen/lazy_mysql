@@ -19,12 +19,17 @@ class MySQLConfig(BaseModel):
     _ENV_READ_TIMEOUT: ClassVar[str] = "LAZY_MYSQL_READ_TIMEOUT"
     _ENV_WRITE_TIMEOUT: ClassVar[str] = "LAZY_MYSQL_WRITE_TIMEOUT"
 
+    # 建连/握手超时默认值（秒）。必须默认有上限：驱动在 connect_timeout=None 时
+    # 让 socket 完全阻塞，连到「TCP 通但不回握手」的对端会永不返回、不抛异常，
+    # 重试与日志都无从介入。因此该值不支持通过 None/空值关闭，只能调大。
+    DEFAULT_CONNECT_TIMEOUT: ClassVar[int] = 10
+
     host: str | None = None
     port: int | None = None
     user: str | None = None
     passwd: str | None = None
     database: str | None = None
-    connect_timeout: int | None = None   # 建连/握手超时（秒），None = 不限
+    connect_timeout: int = DEFAULT_CONNECT_TIMEOUT   # 建连/握手超时（秒），默认 10，不可关闭
     read_timeout: int | None = None      # 单次 socket recv 超时（秒），None = 不限
     write_timeout: int | None = None     # 单次 socket send 超时（秒），None = 不限
 
@@ -45,22 +50,34 @@ class MySQLConfig(BaseModel):
         except (TypeError, ValueError) as e:
             raise ValueError(f"MySQL port 必须是整数，收到：{v!r}") from e
 
-    @field_validator("connect_timeout", "read_timeout", "write_timeout", mode="before")
-    @classmethod
-    def _coerce_timeout(cls, v: Any) -> Any:
-        if v is None or v == "":
-            return None
+    @staticmethod
+    def _parse_timeout(v: Any, hint: str) -> int:
         # bool 是 int 子类需显式拒绝；浮点不静默取整，与「必须是正整数」文案一致。
         # 数字字符串仍放行（环境变量取值场景必需）。
         if isinstance(v, bool) or not isinstance(v, (int, str)):
-            raise ValueError(f"timeout 必须是正整数（留空表示不限），收到：{v!r}")
+            raise ValueError(f"timeout 必须是正整数{hint}，收到：{v!r}")
         try:
             timeout = int(v)
         except (TypeError, ValueError) as e:
-            raise ValueError(f"timeout 必须是正整数（留空表示不限），收到：{v!r}") from e
+            raise ValueError(f"timeout 必须是正整数{hint}，收到：{v!r}") from e
         if timeout <= 0:
-            raise ValueError(f"timeout 必须大于 0（留空表示不限），收到：{timeout}")
+            raise ValueError(f"timeout 必须大于 0{hint}，收到：{timeout}")
         return timeout
+
+    @field_validator("connect_timeout", mode="before")
+    @classmethod
+    def _coerce_connect_timeout(cls, v: Any) -> Any:
+        # 未配置（None/空串）时落到默认 10 秒；不支持通过 None 关闭建连超时
+        if cls._is_empty_value(v):
+            return cls.DEFAULT_CONNECT_TIMEOUT
+        return cls._parse_timeout(v, "（默认 10 秒，不支持关闭）")
+
+    @field_validator("read_timeout", "write_timeout", mode="before")
+    @classmethod
+    def _coerce_socket_timeout(cls, v: Any) -> Any:
+        if cls._is_empty_value(v):
+            return None
+        return cls._parse_timeout(v, "（留空表示不限）")
 
     @staticmethod
     def _is_empty_value(value: Any) -> bool:
@@ -141,6 +158,11 @@ class MySQLConfig(BaseModel):
             base_passwd = getattr(sql_config, "passwd", None)
             base_database = getattr(sql_config, "database", None)
             base_connect_timeout = getattr(sql_config, "connect_timeout", None)
+            # Pydantic 实例上未显式赋值的 connect_timeout 会携带字段默认值 10（非空），
+            # 若直接参与合并会屏蔽环境变量补齐。经 model_fields_set 区分「显式提供」
+            # 与「默认回落」：未显式赋值时置回 None，让环境变量仍可生效。
+            if isinstance(sql_config, BaseModel) and "connect_timeout" not in sql_config.model_fields_set:
+                base_connect_timeout = None
             base_read_timeout = getattr(sql_config, "read_timeout", None)
             base_write_timeout = getattr(sql_config, "write_timeout", None)
 
