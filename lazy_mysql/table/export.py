@@ -53,6 +53,11 @@ def table_md(executor: SQLExecutor, table_name:str, save_path=None, self_close=T
     table_status = executor.mycursor.fetchone()
     table_charset = table_status[14] if table_status and len(table_status) > 14 else "未知"
     table_collation = table_status[15] if table_status and len(table_status) > 15 else "未知"
+
+    # 获取实际建表语句（FROM 子句不支持参数化，已通过表名校验防护）
+    executor.execute(f"SHOW CREATE TABLE {table_name}", self_close=False)
+    create_table_row = executor.mycursor.fetchone()
+    create_table_sql = create_table_row[1].strip() if create_table_row and len(create_table_row) > 1 else ""
     
     # 处理索引信息，按索引名分组
     indexes = {}
@@ -131,6 +136,11 @@ def table_md(executor: SQLExecutor, table_name:str, save_path=None, self_close=T
                 remark += f"（复合索引，共{len(columns)}个字段）"
             
             md_content += f"| {index_name} | {type_desc} | {columns_str} | {remark} |\n"
+
+    # 实际建表语句
+    if create_table_sql:
+        md_content += "\n### 建表语句\n\n"
+        md_content += f"```sql\n{create_table_sql}\n```\n"
 
     # 写入Markdown文件
     if save_path is None:
