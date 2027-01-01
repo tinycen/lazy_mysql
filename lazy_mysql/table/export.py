@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import sqlparse
 from .validate import validate_table_name
@@ -58,6 +59,8 @@ def table_md(executor: SQLExecutor, table_name:str, save_path=None, self_close=T
     executor.execute(f"SHOW CREATE TABLE {table_name}", self_close=False)
     create_table_row = executor.mycursor.fetchone()
     create_table_sql = create_table_row[1].strip() if create_table_row and len(create_table_row) > 1 else ""
+    # 去除表选项中的 AUTO_INCREMENT=N，避免自增计数变化导致每次导出的建表语句不同
+    create_table_sql, auto_increment_removed = _strip_auto_increment(create_table_sql)
     
     # 处理索引信息，按索引名分组
     indexes = {}
@@ -140,6 +143,8 @@ def table_md(executor: SQLExecutor, table_name:str, save_path=None, self_close=T
     # 实际建表语句
     if create_table_sql:
         md_content += "\n### 建表语句\n\n"
+        if auto_increment_removed:
+            md_content += "> 注：已去除表选项中的 `AUTO_INCREMENT` 自增序号，避免自增计数变化导致每次导出结果不同。\n\n"
         md_content += f"```sql\n{create_table_sql}\n```\n"
 
     # 写入Markdown文件
@@ -147,6 +152,35 @@ def table_md(executor: SQLExecutor, table_name:str, save_path=None, self_close=T
         save_path = f"{table_name}.md"
     with open(save_path, 'w', encoding='utf-8') as md_file:
         md_file.write(md_content)
+
+
+_AUTO_INCREMENT_OPTION_RE = re.compile(r'\s+AUTO_INCREMENT\s*=\s*\d+', re.IGNORECASE)
+
+
+def _strip_auto_increment(create_table_sql: str) -> tuple[str, bool]:
+    """去除 SHOW CREATE TABLE 表选项中的 AUTO_INCREMENT=N。
+
+    :return: (处理后的建表语句, 是否执行了去除)
+    """
+    if not create_table_sql:
+        return create_table_sql, False
+
+    lines = create_table_sql.splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        # 表选项行以右括号开头，仅在该行处理，避免误删字段定义或注释中的内容
+        if not line.lstrip().startswith(')'):
+            continue
+        # 按单引号字符串切分，跳过 COMMENT 等引号内容，避免误删字符串中的相同文本
+        segments = re.split(r"('(?:[^'\\]|\\.|'')*')", line)
+        for j in range(0, len(segments), 2):
+            new_segment, count = _AUTO_INCREMENT_OPTION_RE.subn('', segments[j], count=1)
+            if count:
+                segments[j] = new_segment
+                lines[i] = ''.join(segments)
+                return '\n'.join(lines), True
+        break
+    return create_table_sql, False
 
 
 def _is_view(executor: SQLExecutor, table_name: str) -> bool:
